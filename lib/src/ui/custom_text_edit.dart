@@ -168,6 +168,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
         enableIMEPersonalizedLearning: false,
       );
 
+      _forgetSent();
       _connection = TextInput.attach(this, config);
 
       _connection!.show();
@@ -207,6 +208,52 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     return null;
   }
 
+  // setEditingState is not immediate: a key typed before it lands still carries
+  // the old text, so without delete detection the field is left to grow.
+  static const _fieldLimit = 1000;
+  String _sent = '';
+  String? _cleared;
+
+  void _forgetSent() {
+    _sent = '';
+    _cleared = null;
+    _currentEditingState = _initEditingState.copyWith();
+  }
+
+  void _insertNew(String text) {
+    final cleared = _cleared;
+    if (cleared != null) {
+      // A value from before the clear still starts with everything sent.
+      if (text.startsWith(cleared)) {
+        _sent = cleared;
+      } else {
+        _cleared = null;
+      }
+    }
+    var start = 0;
+    while (start < _sent.length &&
+        start < text.length &&
+        _sent.codeUnitAt(start) == text.codeUnitAt(start)) {
+      start++;
+    }
+    var end = 0;
+    while (end < _sent.length - start &&
+        end < text.length - start &&
+        _sent.codeUnitAt(_sent.length - 1 - end) ==
+            text.codeUnitAt(text.length - 1 - end)) {
+      end++;
+    }
+    final added = text.substring(start, text.length - end);
+    _sent = text;
+    if (added.isNotEmpty) widget.onInsert(added);
+    if (_cleared == null && text.length > _fieldLimit) {
+      _cleared = text;
+      _sent = '';
+      _currentEditingState = _initEditingState.copyWith();
+      _connection?.setEditingState(_initEditingState);
+    }
+  }
+
   @override
   void updateEditingValue(TextEditingValue value) {
     _currentEditingState = value;
@@ -220,6 +267,11 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     }
 
     widget.onComposing(null);
+
+    if (!widget.deleteDetection) {
+      _insertNew(_currentEditingState.text);
+      return;
+    }
 
     if (_currentEditingState.text.length < _initEditingState.text.length) {
       widget.onDelete();
